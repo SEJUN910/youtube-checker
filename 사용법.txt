@@ -1,0 +1,12 @@
+## 사용법
+
+**** 쿠키설정
+1. 파이썬과 크롬브라우저는 설치
+2. 파이썬 모듈 설치
+pip install yt-dlp openai python-dotenv selenium webdriver-manager
+3. extract_cookies.py 실행 > python3 extract_cookies.py
+-------------------------------------------------------------------
+
+**** 분석기 실행
+1. .env 파일에 GPT API KEY 추가
+2. extract_script.py 실행 > extract_script.py [유튜브링크]
