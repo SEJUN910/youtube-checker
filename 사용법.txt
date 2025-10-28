@@ -2,7 +2,8 @@
 
 **** 쿠키설정
 1. 파이썬과 크롬브라우저는 설치
-2. 파이썬 모듈 설치
+2. cookies.txt 파일 미리생성
+3. 파이썬 모듈 설치
 pip install yt-dlp openai python-dotenv selenium webdriver-manager
 3. extract_cookies.py 실행 > python3 extract_cookies.py
 -------------------------------------------------------------------
