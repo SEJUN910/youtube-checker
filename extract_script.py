@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-YouTube 429 에러 대응 + GPT 분석기 (안전 버전)
+YouTube 429 에러 대응 + GPT 분석기 (타임스탬프 추가 버전)
 - API 키 보안 강화 (환경변수)
 - 쿠키 파일 자동 사용
 - 429 자동 재시도
 - User-Agent / 세션 기반 요청
+- 문제 발언 타임스탬프 추출
 """
 
 import yt_dlp
@@ -95,6 +96,37 @@ def extract_transcript_robust(url, lang='ko'):
         return None, str(e)
 
 
+def seconds_to_timestamp(seconds):
+    """초를 MM:SS 또는 HH:MM:SS 형식으로 변환"""
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    
+    if hours > 0:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    else:
+        return f"{minutes:02d}:{secs:02d}"
+
+
+def find_timestamp_for_quote(quote, segments):
+    """문제 발언의 타임스탬프 찾기"""
+    quote_clean = quote.strip().lower()
+    
+    # 정확한 매칭 시도
+    for seg in segments:
+        if quote_clean in seg['text'].lower():
+            return seg['time']
+    
+    # 부분 매칭 시도 (첫 5단어)
+    quote_words = quote_clean.split()[:5]
+    for seg in segments:
+        seg_text = seg['text'].lower()
+        if all(word in seg_text for word in quote_words):
+            return seg['time']
+    
+    return None
+
+
 def analyze_with_gpt(transcript_data, api_key=None, model="gpt-4o-mini"):
     """GPT를 이용한 콘텐츠 안전성 평가"""
     try:
@@ -111,7 +143,7 @@ def analyze_with_gpt(transcript_data, api_key=None, model="gpt-4o-mini"):
             sampled = full_text[:4000] + "\n\n[중략]\n\n" + full_text[-4000:]
         else:
             sampled = full_text
-
+        
         prompt = f"""다음 YouTube 영상을 분석하여 안전성을 평가해주세요.
 
 ## 영상 정보
@@ -138,11 +170,13 @@ def analyze_with_gpt(transcript_data, api_key=None, model="gpt-4o-mini"):
       "type": "이단/극우/혐오/사기",
       "severity": "low/medium/high",
       "description": "구체적 설명",
-      "quote": "문제되는 발언"
+      "quote": "문제되는 발언 (자막에서 정확하게 인용)"
     }}
   ],
   "recommendation": "시청자 권고사항"
-}}"""
+}}
+
+**중요**: "quote"에는 자막에 나온 정확한 문장을 그대로 인용해주세요. 타임스탬프를 찾는데 사용됩니다."""
 
         client = OpenAI(api_key=api_key)
         response = client.chat.completions.create(
@@ -156,6 +190,16 @@ def analyze_with_gpt(transcript_data, api_key=None, model="gpt-4o-mini"):
         )
 
         result = json.loads(response.choices[0].message.content)
+        
+        # 각 이슈에 타임스탬프 추가
+        for issue in result.get('issues', []):
+            quote = issue.get('quote', '')
+            if quote:
+                timestamp = find_timestamp_for_quote(quote, transcript_data['segments'])
+                if timestamp is not None:
+                    issue['timestamp'] = timestamp
+                    issue['timestamp_formatted'] = seconds_to_timestamp(timestamp)
+        
         return result, None
 
     except Exception as e:
@@ -165,7 +209,7 @@ def analyze_with_gpt(transcript_data, api_key=None, model="gpt-4o-mini"):
 def check_video(url, api_key=None, model="gpt-4o-mini"):
     """메인 검증 함수"""
     print(f"\n{'='*70}")
-    print("🤖 GPT 기반 콘텐츠 검증 (429 에러 대응 버전)")
+    print("🤖 GPT 기반 콘텐츠 검증 (타임스탬프 추가 버전)")
     print(f"{'='*70}\n")
 
     # 1️⃣ 자막 추출
@@ -212,7 +256,19 @@ def check_video(url, api_key=None, model="gpt-4o-mini"):
         for i, issue in enumerate(issues, 1):
             sev_icons = {'low': '🟡', 'medium': '🟠', 'high': '🔴'}
             print(f"\n[{i}] {sev_icons.get(issue.get('severity'), '⚠️')} {issue.get('type', '?')}")
-            print(f"    {issue.get('description', 'N/A')}")
+            
+            # 타임스탬프 표시
+            if 'timestamp_formatted' in issue:
+                timestamp_str = issue['timestamp_formatted']
+                video_url = url.split('&')[0]  # URL에서 파라미터 제거
+                timestamp_sec = int(issue['timestamp'])
+                youtube_link = f"{video_url}&t={timestamp_sec}s"
+                print(f"    ⏱️  {timestamp_str} → {youtube_link}")
+            
+            print(f"    📄 {issue.get('description', 'N/A')}")
+            
+            if issue.get('quote'):
+                print(f"    💬 \"{issue.get('quote')}\"")
         print()
 
     print(f"💡 권고사항:\n{analysis.get('recommendation', 'N/A')}\n")
@@ -226,11 +282,15 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("""
 🚀 사용법:
-  python gpt_checker_safe.py <youtube_url>
+  python gpt_checker_with_timestamp.py <youtube_url>
 
 🔑 OPENAI_API_KEY를 환경변수로 설정해야 합니다:
   export OPENAI_API_KEY="sk-..."  (Mac/Linux)
   setx OPENAI_API_KEY "sk-..."    (Windows)
+
+✨ 새로운 기능:
+  - 문제 발언이 발생한 시간(MM:SS) 표시
+  - 해당 시간으로 바로 이동하는 YouTube 링크 제공
 """)
         sys.exit(1)
 
